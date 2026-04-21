@@ -357,3 +357,30 @@ def train_pa_model(config: PATrainConfig) -> Path:
     )
     plot_pa_training_history(history, run_dir)
     return run_dir
+
+
+def load_pa_model(checkpoint_path: Path, device: str) -> tuple[RVTDNN, dict]:
+    checkpoint = torch.load(checkpoint_path, map_location=device)
+    config = checkpoint["config"]
+    normalization = checkpoint["normalization"]
+    hidden_dims = tuple(config.get("hidden_dims", (64, 32, 16)))
+    model = RVTDNN(memory_depth=config["memory_depth"], hidden_dims=hidden_dims).to(device)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+    return model, {"config": config, "normalization": normalization}
+
+
+def infer_pa_signal(
+    model: RVTDNN,
+    input_iq: np.ndarray,
+    amplitude_scale: float,
+    device: str,
+) -> np.ndarray:
+    normalized_input = input_iq / amplitude_scale
+    memory_depth = model.memory_depth
+    features = build_memory_features(normalized_input, memory_depth)
+    with torch.no_grad():
+        prediction = model(torch.from_numpy(features).to(device)).cpu().numpy()
+    output = normalized_input.copy()
+    output[memory_depth:] = prediction
+    return output

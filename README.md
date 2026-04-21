@@ -86,6 +86,48 @@ Train the PA model with all available states:
 
 Outputs are written to `outputs/pa_rvtdnn_<timestamp>/`.
 
+Run PA inference for one waveform and compare the model output with aligned `data/nodpd` output:
+
+```powershell
+.\.venv\Scripts\python.exe .\infer_pa_model.py `
+  --input-file .\data\signal\data_38400_100m_20db_test1.dat `
+  --pa-checkpoint .\outputs\pa_rvtdnn_<timestamp>\best_model.pt `
+  --output-dir .\outputs\pa_infer
+```
+
+The PA inference run saves:
+
+- predicted PA waveform `*_pa_predicted.dat`
+- aligned reference PA waveform `*_pa_reference_aligned.dat`
+- `psd_compare.png`
+- `iq_waveform_compare.png`
+- `am_am_compare.png`
+- `am_pm_compare.png`
+- `pa_inference_report.json`
+
+## DPD-PA Chain Inference
+
+Run a single waveform through the complete `input -> DPD -> PA` chain and compare it with the `input -> PA` path:
+
+```powershell
+.\.venv\Scripts\python.exe .\infer_dpd_pa_chain.py `
+  --input-file .\data\signal\data_38400_100m_20db_test1.dat `
+  --dpd-checkpoint .\outputs\hnr2tdnn_<timestamp>\best_model.pt `
+  --pa-checkpoint .\outputs\pa_rvtdnn_<timestamp>\best_model.pt `
+  --output-dir .\outputs\chain_infer `
+  --sample-rate-mhz 245.76
+```
+
+The chain inference run saves:
+
+- DPD output waveform `*_dpd.dat`
+- PA output with DPD `*_pa_with_dpd.dat`
+- PA output without DPD `*_pa_without_dpd.dat`
+- `psd_compare.png`
+- `am_am_compare.png`
+- `am_pm_compare.png`
+- `chain_report.json`
+
 ## Inference
 
 ```powershell
@@ -121,5 +163,8 @@ The inference run saves:
   ILC target are used for training.
 - In inference mode, omitting `--single-state` runs the model on every discovered
   state in `data/signal` and prints the NMSE of each state in the terminal.
+- The DPD-PA chain script computes NMSE and ACPR for both the with-DPD and
+  without-DPD paths. ACPR uses the bandwidth parsed from the filename together
+  with `--sample-rate-mhz`, which defaults to `245.76`.
 - The implemented training target follows the workspace requirement:
   `signal -> ILC`.
