@@ -69,6 +69,23 @@ The training run saves:
 - `training_curves.png`
 - `config.json`
 
+## PA Modeling
+
+The PA behavioral model uses:
+
+- Input: `data/signal`
+- Target: `data/nodpd`
+- Model: RVTDNN
+- Alignment: circular shift plus phase correction before normalization
+
+Train the PA model with all available states:
+
+```powershell
+.\.venv\Scripts\python.exe .\train_pa_model.py --epochs 120 --batch-size 512 --train-ratio 0.75
+```
+
+Outputs are written to `outputs/pa_rvtdnn_<timestamp>/`.
+
 ## Inference
 
 ```powershell
