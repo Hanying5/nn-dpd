@@ -49,6 +49,44 @@ def build_memory_features(sequence: np.ndarray, memory_depth: int) -> np.ndarray
     return np.concatenate(features, axis=1)
 
 
+def build_augmented_memory_features(sequence: np.ndarray, memory_depth: int) -> np.ndarray:
+    if sequence.ndim != 2 or sequence.shape[1] != 2:
+        raise ValueError("sequence must have shape [num_samples, 2]")
+    complex_sequence = sequence[:, 0] + 1j * sequence[:, 1]
+    amplitude = np.abs(complex_sequence).astype(np.float32)
+    end = len(sequence)
+    features = []
+    for lag in range(memory_depth + 1):
+        start = memory_depth - lag
+        stop = end - lag
+        window_i = sequence[start:stop, 0:1]
+        window_q = sequence[start:stop, 1:2]
+        window_a = amplitude[start:stop, None]
+        features.extend([window_i, window_q, window_a, window_a**2, window_a**3])
+    return np.concatenate(features, axis=1).astype(np.float32)
+
+
+def build_polynomial_memory_features(sequence: np.ndarray, memory_depth: int) -> np.ndarray:
+    if sequence.ndim != 2 or sequence.shape[1] != 2:
+        raise ValueError("sequence must have shape [num_samples, 2]")
+    complex_sequence = sequence[:, 0] + 1j * sequence[:, 1]
+    amplitude = np.abs(complex_sequence).astype(np.float32)
+    polynomial_terms = [
+        complex_sequence.astype(np.complex64),
+        (complex_sequence * amplitude).astype(np.complex64),
+        (complex_sequence * (amplitude**2)).astype(np.complex64),
+    ]
+    end = len(sequence)
+    features = []
+    for lag in range(memory_depth + 1):
+        start = memory_depth - lag
+        stop = end - lag
+        for term in polynomial_terms:
+            window = term[start:stop]
+            features.extend([window.real[:, None], window.imag[:, None]])
+    return np.concatenate(features, axis=1).astype(np.float32)
+
+
 @dataclass(frozen=True)
 class SignalState:
     name: str
@@ -130,10 +168,16 @@ def prepare_states(
     normalize_by_dataset_max: bool = True,
     train_ratio: float = 0.75,
     input_file: Path | None = None,
+    feature_mode: str = "iq",
+    condition_mode: str = "continuous",
 ) -> tuple[list[PreparedState], np.ndarray]:
     states = select_states(discover_states(data_root), input_file=input_file)
     max_bandwidth = max(state.bandwidth_mhz for state in states)
     max_power = max(state.power_dbm for state in states)
+    unique_bandwidths = sorted({state.bandwidth_mhz for state in states})
+    unique_powers = sorted({state.power_dbm for state in states})
+    bw_index = {value: idx for idx, value in enumerate(unique_bandwidths)}
+    power_index = {value: idx for idx, value in enumerate(unique_powers)}
     max_amplitude = 1.0
     if normalize_by_dataset_max:
         max_amplitude = max(
@@ -153,21 +197,33 @@ def prepare_states(
         if inferred_train <= memory_depth or inferred_val <= 0:
             raise ValueError("Train/validation split is too small for the chosen memory depth")
 
-        inputs = build_memory_features(signal, memory_depth)
+        if feature_mode == "iq":
+            inputs = build_memory_features(signal, memory_depth)
+        elif feature_mode == "augmented":
+            inputs = build_augmented_memory_features(signal, memory_depth)
+        elif feature_mode == "polynomial":
+            inputs = build_polynomial_memory_features(signal, memory_depth)
+        else:
+            raise ValueError(f"Unsupported feature_mode: {feature_mode}")
         targets = target[memory_depth:]
         train_target_count = inferred_train - memory_depth
         val_target_count = inferred_val
-        conditions = np.tile(
-            np.array(
+        if condition_mode == "continuous":
+            condition_vector = np.array(
                 [
                     state.bandwidth_mhz / max_bandwidth,
                     state.power_dbm / max_power,
                     (state.power_dbm / max_power) ** 2,
                 ],
                 dtype=np.float32,
-            ),
-            (len(targets), 1),
-        )
+            )
+        elif condition_mode == "onehot":
+            condition_vector = np.zeros(len(unique_bandwidths) + len(unique_powers), dtype=np.float32)
+            condition_vector[bw_index[state.bandwidth_mhz]] = 1.0
+            condition_vector[len(unique_bandwidths) + power_index[state.power_dbm]] = 1.0
+        else:
+            raise ValueError(f"Unsupported condition_mode: {condition_mode}")
+        conditions = np.tile(condition_vector, (len(targets), 1))
         prepared.append(
             PreparedState(
                 metadata=state,

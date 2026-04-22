@@ -32,6 +32,14 @@ class TrainConfig:
     model_name: str = "HNR2TDNN"
     single_state: bool = False
     input_file: str | None = None
+    loss_name: str = "mse"
+    grad_clip_norm: float | None = None
+    feature_mode: str = "iq"
+    condition_mode: str = "continuous"
+    hn_conditioning_mode: str = "output"
+    hn_use_shortcuts: bool = False
+    joint_hidden_dims: tuple[int, int, int] = (36, 18, 12)
+    hyper_hidden_dims: tuple[int, int] = (36, 28)
     seed: int = 42
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -78,12 +86,22 @@ def make_dataloaders(
     return train_loader, val_loader
 
 
+def create_loss(loss_name: str) -> nn.Module:
+    name = loss_name.lower()
+    if name == "mse":
+        return nn.MSELoss()
+    if name == "smoothl1":
+        return nn.SmoothL1Loss(beta=0.01)
+    raise ValueError(f"Unsupported loss: {loss_name}")
+
+
 def run_epoch(
     model: nn.Module,
     loader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
     optimizer: torch.optim.Optimizer | None = None,
+    grad_clip_norm: float | None = None,
 ) -> dict[str, float]:
     is_train = optimizer is not None
     total_loss = 0.0
@@ -102,6 +120,8 @@ def run_epoch(
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
+            if grad_clip_norm is not None:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
             optimizer.step()
 
         total_loss += loss.item() * len(inputs)
@@ -182,7 +202,16 @@ def train_model(
     run_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device(config.device)
-    model = create_model(config.model_name, memory_depth=config.memory_depth).to(device)
+    model = create_model(
+        config.model_name,
+        memory_depth=config.memory_depth,
+        joint_hidden_dims=config.joint_hidden_dims,
+        hyper_hidden_dims=config.hyper_hidden_dims,
+        input_dim=prepared_states[0].inputs.shape[1],
+        condition_dim=prepared_states[0].conditions.shape[1],
+        hn_conditioning_mode=config.hn_conditioning_mode,
+        hn_use_shortcuts=config.hn_use_shortcuts,
+    ).to(device)
     optimizer = torch.optim.Adam(
         model.parameters(),
         lr=config.learning_rate,
@@ -194,7 +223,7 @@ def train_model(
         factor=0.5,
         patience=10,
     )
-    criterion = nn.MSELoss()
+    criterion = create_loss(config.loss_name)
     train_loader, val_loader = make_dataloaders(prepared_states, config)
 
     history: list[dict[str, float]] = []
@@ -202,7 +231,14 @@ def train_model(
     checkpoint_path = run_dir / "best_model.pt"
 
     for epoch in range(1, config.epochs + 1):
-        train_metrics = run_epoch(model, train_loader, criterion, device, optimizer)
+        train_metrics = run_epoch(
+            model,
+            train_loader,
+            criterion,
+            device,
+            optimizer,
+            grad_clip_norm=config.grad_clip_norm,
+        )
         with torch.no_grad():
             val_metrics = run_epoch(model, val_loader, criterion, device)
         scheduler.step(val_metrics["loss"])

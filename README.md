@@ -44,19 +44,33 @@ python -m pip --python .\.venv\Scripts\python.exe install -r requirements.txt
 ## Training
 
 ```powershell
-.\.venv\Scripts\python.exe .\train_hn_dpd.py --model HNR2TDNN --epochs 120 --batch-size 288 --train-ratio 0.75
+.\.venv\Scripts\python.exe .\train.py --model HNR2TDNN --epochs 120 --batch-size 288 --train-ratio 0.75
 ```
 
 Train a single-state model:
 
 ```powershell
-.\.venv\Scripts\python.exe .\train_hn_dpd.py --model R2TDNN --single-state --input-file .\data\signal\data_38400_100m_20db_test1.dat --epochs 120 --batch-size 288 --train-ratio 0.75
+.\.venv\Scripts\python.exe .\train.py --model R2TDNN --single-state --input-file .\data\signal\data_38400_100m_20db_test1.dat --epochs 120 --batch-size 288 --train-ratio 0.75
 ```
 
 Train the heterogeneous-input model:
 
 ```powershell
-.\.venv\Scripts\python.exe .\train_hn_dpd.py --model HGR2TDNN --epochs 120 --batch-size 288 --train-ratio 0.75
+.\.venv\Scripts\python.exe .\train.py --model HGR2TDNN --epochs 120 --batch-size 288 --train-ratio 0.75
+```
+
+Train paper-derived models through the same entry:
+
+```powershell
+.\.venv\Scripts\python.exe .\train.py --model RVTDCNN --input-file .\data\signal\data_38400_100m_20db_test1.dat --epochs 40
+```
+
+```powershell
+.\.venv\Scripts\python.exe .\train.py --model Modular1DCNN --input-file .\data\signal\data_38400_100m_20db_test1.dat --epochs 40
+```
+
+```powershell
+.\.venv\Scripts\python.exe .\train.py --model PHNN --epochs 40
 ```
 
 Outputs are written to `outputs/<model_name>_<timestamp>/`.
@@ -72,7 +86,7 @@ The training run saves:
 ## Inference
 
 ```powershell
-.\.venv\Scripts\python.exe .\infer_hn_dpd.py `
+.\.venv\Scripts\python.exe .\infer.py `
   --checkpoint .\outputs\<model_name>_<timestamp>\best_model.pt `
   --output-dir .\outputs\infer_all_states
 ```
@@ -80,7 +94,7 @@ The training run saves:
 Single-state inference:
 
 ```powershell
-.\.venv\Scripts\python.exe .\infer_hn_dpd.py `
+.\.venv\Scripts\python.exe .\infer.py `
   --checkpoint .\outputs\<model_name>_<timestamp>\best_model.pt `
   --single-state `
   --input-file .\data\signal\data_38400_100m_20db_test1.dat `

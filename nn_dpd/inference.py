@@ -12,7 +12,9 @@ from .data import (
     ILC_PATTERN,
     SIGNAL_PATTERN,
     _decode_numeric_token,
+    build_augmented_memory_features,
     build_memory_features,
+    build_polynomial_memory_features,
     load_complex_iq,
 )
 from .model import create_model
@@ -59,7 +61,23 @@ def load_trained_model(checkpoint_path: Path, device: str) -> tuple[torch.nn.Mod
     config = checkpoint["config"]
     normalization = checkpoint["normalization"]
     model_name = checkpoint.get("model_name", config.get("model_name", "HNR2TDNN"))
-    model = create_model(model_name, memory_depth=config["memory_depth"]).to(device)
+    feature_mode = config.get("feature_mode", "iq")
+    feature_width = {"iq": 2, "augmented": 5, "polynomial": 6}[feature_mode]
+    input_dim = feature_width * (config["memory_depth"] + 1)
+    condition_mode = config.get("condition_mode", "continuous")
+    condition_dim = 3 if condition_mode == "continuous" else 6
+    hn_conditioning_mode = config.get("hn_conditioning_mode", "output")
+    hn_use_shortcuts = config.get("hn_use_shortcuts", False)
+    model = create_model(
+        model_name,
+        memory_depth=config["memory_depth"],
+        input_dim=input_dim,
+        condition_dim=condition_dim,
+        joint_hidden_dims=tuple(config.get("joint_hidden_dims", (36, 18, 12))),
+        hyper_hidden_dims=tuple(config.get("hyper_hidden_dims", (36, 28))),
+        hn_conditioning_mode=hn_conditioning_mode,
+        hn_use_shortcuts=hn_use_shortcuts,
+    ).to(device)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
     return model, {"config": config, "normalization": normalization, "model_name": model_name}
@@ -79,7 +97,33 @@ def infer_predistorted_signal(
         dtype=np.float32,
     )
     memory_depth = model.memory_depth
-    features = build_memory_features(input_iq, memory_depth)
+    if hasattr(model, "input_dim"):
+        if model.input_dim == 5 * (memory_depth + 1):
+            feature_mode = "augmented"
+        elif model.input_dim == 6 * (memory_depth + 1):
+            feature_mode = "polynomial"
+        else:
+            feature_mode = "iq"
+    else:
+        feature_mode = "iq"
+    if feature_mode == "augmented":
+        features = build_augmented_memory_features(input_iq, memory_depth)
+    elif feature_mode == "polynomial":
+        features = build_polynomial_memory_features(input_iq, memory_depth)
+    else:
+        features = build_memory_features(input_iq, memory_depth)
+    if hasattr(model, "hypernetwork") and getattr(model.hypernetwork.net[0], "in_features", 3) == 6:
+        bw_values = [10.0, 50.0, 100.0]
+        power_values = [20.0, 20.5, 21.0]
+        condition = np.zeros(6, dtype=np.float32)
+        condition[bw_values.index(float(bandwidth_mhz))] = 1.0
+        condition[3 + power_values.index(float(power_dbm))] = 1.0
+    elif hasattr(model, "condition_dim") and getattr(model, "condition_dim", 3) == 6:
+        bw_values = [10.0, 50.0, 100.0]
+        power_values = [20.0, 20.5, 21.0]
+        condition = np.zeros(6, dtype=np.float32)
+        condition[bw_values.index(float(bandwidth_mhz))] = 1.0
+        condition[3 + power_values.index(float(power_dbm))] = 1.0
     condition_batch = np.tile(condition, (len(features), 1))
     with torch.no_grad():
         prediction = model(
